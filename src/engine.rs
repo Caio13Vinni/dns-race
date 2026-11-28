@@ -3,12 +3,14 @@
 //! Each task owns its own socket and outcome; there is no shared mutable
 //! state. Results are returned in the same order as the configured resolvers.
 
+pub mod query;
+
 use std::net::SocketAddr;
 
 use tokio::task::JoinSet;
 
+use self::query::{query_once, QueryOutcome};
 use crate::cli::Config;
-use crate::query::{query_once, QueryOutcome};
 
 /// Outcome of one resolver's participation in a race round.
 #[derive(Debug)]
@@ -40,7 +42,7 @@ pub async fn race(config: &Config) -> Vec<ResolverResult> {
                 usize::MAX,
                 ResolverResult {
                     resolver: SocketAddr::from(([0, 0, 0, 0], 0)),
-                    outcome: QueryOutcome::Failure(crate::query::QueryError::Network(format!(
+                    outcome: QueryOutcome::Failure(query::QueryError::Network(format!(
                         "query task failed to complete: {err}"
                     ))),
                 },
@@ -66,7 +68,7 @@ pub fn fastest(results: &[ResolverResult]) -> Option<&ResolverResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::QueryError;
+    use crate::engine::query::QueryError;
     use hickory_proto::rr::{Name, RecordType};
     use std::str::FromStr;
     use std::time::Duration;

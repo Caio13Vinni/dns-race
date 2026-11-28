@@ -1,8 +1,8 @@
 //! Terminal presentation: per-resolver result lines and the fastest summary.
 
 use crate::cli::Config;
-use crate::query::QueryOutcome;
-use crate::race::{fastest, ResolverResult};
+use crate::engine::query::QueryOutcome;
+use crate::engine::{fastest, ResolverResult};
 
 /// Prints the human-readable report for one race round to stdout.
 pub fn print_report(config: &Config, results: &[ResolverResult]) {
@@ -63,7 +63,7 @@ pub fn any_success(results: &[ResolverResult]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::QueryError;
+    use crate::engine::query::QueryError;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use std::time::Duration;
 
