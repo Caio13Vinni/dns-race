@@ -1,23 +1,19 @@
-//! dns-race: race DNS resolvers and find the fastest one.
-//!
-//! Wiring and exit codes only; the logic lives in the modules.
-
-mod cli;
-mod query;
-mod race;
-mod report;
+//! dns-race binary: thin wiring over the `dns_race` library crate.
 
 use std::process::ExitCode;
+
+use dns_race::cli;
+use dns_race::{any_success, print_report, race};
 
 #[tokio::main]
 async fn main() -> ExitCode {
     // Invalid arguments are rejected by clap with a usage error (exit code 2).
     let config = cli::parse_config();
 
-    let results = race::race(&config).await;
-    report::print_report(&config, &results);
+    let results = race(&config).await;
+    print_report(&config, &results);
 
-    if report::any_success(&results) {
+    if any_success(&results) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
