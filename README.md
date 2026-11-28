@@ -7,7 +7,7 @@
 
 **A fast, lightweight, and cross-platform DNS benchmarking CLI written in Rust.** Race multiple DNS resolvers concurrently, measure query latency, compare DNS responses, and detect answer divergence.
 
-> **Status:** The project is in early development (Phase 1 — Linux). The CLI is not functional yet. This README describes the planned interface and architecture; sections marked *planned* are subject to change.
+> **Status:** Phase 1 (Linux) in progress. The first working slice is implemented: concurrent A/AAAA queries to multiple resolvers over UDP, per-query latency and timeout, and a terminal report with the fastest resolver. Sections marked *planned* are subject to change.
 
 ## Overview
 
@@ -15,20 +15,21 @@
 
 ## Features
 
+Implemented:
+
+- Concurrent DNS queries across multiple resolvers over UDP.
+- A and AAAA record types.
+- Built-in default resolvers (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) and custom resolvers (`IP` or `IP:port`, IPv4 and IPv6).
+- Configurable per-query timeout.
+- Per-resolver latency measurement, answer and minimum-TTL reporting, fastest-resolver identification.
+- Human-readable terminal output.
+- Exit codes suitable for scripts and CI/CD (0 = at least one resolver answered, 1 = all failed, 2 = usage error).
+
 Planned for the initial release:
 
-- Concurrent DNS queries across multiple resolvers.
-- A and AAAA record types.
-- Built-in default resolvers and custom resolvers (`IP` or `IP:port`).
-- Configurable per-query timeout.
-- Per-resolver latency measurement and fastest-resolver identification.
 - Multiple benchmark rounds.
 - IP set normalization and cross-resolver divergence detection.
-- Minimum TTL comparison.
-- Human-readable terminal output and stable JSON output.
-- Exit codes suitable for scripts and CI/CD.
-
-None of these are implemented yet — they are listed as the project scope.
+- Stable JSON output.
 
 ## Technologies
 
@@ -48,33 +49,28 @@ cd dns-race
 cargo build --release
 ```
 
-The binary will be at `target/release/dns-race`. Note that the CLI itself is still under development (Phase 1 — Linux).
+The binary will be at `target/release/dns-race`. Developed and validated on Linux (Phase 1).
 
 ## Usage
-
-Planned interface (subject to change until the first release):
 
 ```bash
 dns-race example.com                          # query default resolvers
 dns-race example.com --resolvers 1.1.1.1,8.8.8.8
 dns-race example.com --record-type aaaa
-dns-race example.com --rounds 5
-dns-race example.com --json
+dns-race example.com --timeout 500
 dns-race github.com -r 127.0.0.1:53,1.1.1.1:53
 ```
 
-### CLI reference (planned)
+### CLI reference
 
 | Argument | Short | Description | Default |
 | --- | --- | --- | --- |
 | `<DOMAIN>` | | Domain name to query (positional, required). | — |
-| `--resolvers <LIST>` | `-r` | Comma-separated resolvers as `IP` or `IP:port`. | Built-in defaults |
+| `--resolvers <LIST>` | `-r` | Comma-separated resolvers as `IP` or `IP:port` (numeric IPs only). | `1.1.1.1,8.8.8.8,9.9.9.9` |
 | `--record-type <TYPE>` | | Record type: `a` or `aaaa`. | `a` |
-| `--rounds <N>` | | Number of benchmark rounds. | `1` |
-| `--timeout <MS>` | | Per-query timeout in milliseconds. | TBD |
-| `--json` | | Emit JSON output for automation. | off |
+| `--timeout <MS>` | | Per-query timeout in milliseconds. | `2000` |
 
-Run `dns-race --help` once the CLI is available for the authoritative reference.
+Run `dns-race --help` for the authoritative reference. `--rounds` and `--json` are planned but not implemented yet.
 
 ## Architecture
 
