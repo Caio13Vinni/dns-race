@@ -1,0 +1,9 @@
+[package]
+name = "dns-race"
+version = "0.1.0"
+edition = "2021"
+description = "A fast, lightweight, and cross-platform DNS benchmarking CLI written in Rust."
+license = "MIT"
+repository = "https://github.com/Caio13Vinni/dns-race"
+
+[dependencies]
