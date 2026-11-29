@@ -19,6 +19,14 @@ pub struct ResolverResult {
     pub outcome: QueryOutcome,
 }
 
+/// Results of one benchmark round across all resolvers.
+#[derive(Debug)]
+pub struct RoundResults {
+    /// 1-based round number.
+    pub round: u32,
+    pub results: Vec<ResolverResult>,
+}
+
 /// Fires one query per resolver, all concurrently, and collects the results.
 pub async fn race(config: &Config) -> Vec<ResolverResult> {
     let mut tasks = JoinSet::new();
@@ -54,6 +62,20 @@ pub async fn race(config: &Config) -> Vec<ResolverResult> {
     results.into_iter().map(|(_, result)| result).collect()
 }
 
+/// Runs `config.rounds` sequential benchmark rounds.
+///
+/// Each round is one concurrent [`race`] across all resolvers; the next
+/// round only starts after the previous one finishes (like `ping -c`),
+/// with no inter-round delay.
+pub async fn race_rounds(config: &Config) -> Vec<RoundResults> {
+    let mut rounds = Vec::with_capacity(config.rounds as usize);
+    for round in 1..=config.rounds {
+        let results = race(config).await;
+        rounds.push(RoundResults { round, results });
+    }
+    rounds
+}
+
 /// Returns the successful result with the lowest latency, if any.
 pub fn fastest(results: &[ResolverResult]) -> Option<&ResolverResult> {
     results
@@ -74,13 +96,13 @@ mod tests {
     use std::time::Duration;
     use tokio::net::UdpSocket;
 
-    fn test_config(resolvers: Vec<SocketAddr>, timeout: Duration) -> Config {
+    fn test_config(resolvers: Vec<SocketAddr>, timeout: Duration, rounds: u32) -> Config {
         Config {
             domain: Name::from_str("example.com.").expect("static test domain is valid"),
             resolvers,
             record_type: RecordType::A,
             timeout,
-            rounds: 1,
+            rounds,
         }
     }
 
@@ -93,7 +115,7 @@ mod tests {
             first.local_addr().expect("addr"),
             second.local_addr().expect("addr"),
         ];
-        let config = test_config(addrs.clone(), Duration::from_millis(100));
+        let config = test_config(addrs.clone(), Duration::from_millis(100), 1);
 
         let results = race(&config).await;
         assert_eq!(results.len(), 2);
@@ -116,6 +138,7 @@ mod tests {
                 second.local_addr().expect("addr"),
             ],
             Duration::from_millis(300),
+            1,
         );
 
         let started = std::time::Instant::now();
@@ -124,6 +147,40 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_millis(600),
             "queries did not run concurrently: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn race_rounds_runs_sequential_rounds_in_order() {
+        // Two silent local resolvers: every query times out, so each round
+        // takes at least `timeout` and rounds can only run sequentially.
+        let first = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+        let second = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+        let addrs = vec![
+            first.local_addr().expect("addr"),
+            second.local_addr().expect("addr"),
+        ];
+        let timeout = Duration::from_millis(50);
+        let config = test_config(addrs.clone(), timeout, 3);
+
+        let started = std::time::Instant::now();
+        let rounds = race_rounds(&config).await;
+
+        assert_eq!(rounds.len(), 3);
+        for (index, round) in rounds.iter().enumerate() {
+            assert_eq!(round.round, index as u32 + 1, "round numbers are 1-based");
+            assert_eq!(round.results.len(), 2);
+            assert_eq!(round.results[0].resolver, addrs[0]);
+            assert_eq!(round.results[1].resolver, addrs[1]);
+            assert!(round
+                .results
+                .iter()
+                .all(|r| matches!(r.outcome, QueryOutcome::Failure(QueryError::Timeout))));
+        }
+        assert!(
+            started.elapsed() >= timeout * 3,
+            "rounds did not run sequentially: {:?}",
             started.elapsed()
         );
     }
