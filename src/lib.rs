@@ -11,4 +11,5 @@ pub use analysis::ResolverStats;
 pub use cli::Config;
 pub use engine::query::{QueryError, QueryOutcome};
 pub use engine::{fastest, race, race_rounds, ResolverResult, RoundResults};
+pub use report::json::render_json_report;
 pub use report::{any_success, print_report, print_rounds_report};
