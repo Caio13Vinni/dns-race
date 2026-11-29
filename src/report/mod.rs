@@ -1,5 +1,7 @@
 //! Terminal presentation: per-resolver result lines and the fastest summary.
 
+pub mod json;
+
 use crate::analysis::{summarize, ResolverStats};
 use crate::cli::Config;
 use crate::engine::query::QueryOutcome;
