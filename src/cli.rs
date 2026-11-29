@@ -12,6 +12,7 @@ use hickory_proto::rr::{Name, RecordType};
 
 const DEFAULT_PORT: u16 = 53;
 const DEFAULT_TIMEOUT_MS: u64 = 2000;
+const DEFAULT_ROUNDS: u32 = 1;
 
 /// Validated configuration consumed by the rest of the application.
 #[derive(Debug, Clone)]
@@ -20,6 +21,7 @@ pub struct Config {
     pub resolvers: Vec<SocketAddr>,
     pub record_type: RecordType,
     pub timeout: Duration,
+    pub rounds: u32,
 }
 
 #[derive(Parser, Debug)]
@@ -44,6 +46,10 @@ struct Args {
     /// Per-query timeout in milliseconds
     #[arg(long, value_name = "MS", default_value_t = DEFAULT_TIMEOUT_MS, value_parser = clap::value_parser!(u64).range(1..))]
     timeout: u64,
+
+    /// Number of benchmark rounds to run sequentially
+    #[arg(long, value_name = "N", default_value_t = DEFAULT_ROUNDS, value_parser = clap::value_parser!(u32).range(1..))]
+    rounds: u32,
 }
 
 /// Parses the command line into a validated [`Config`].
@@ -56,6 +62,7 @@ pub fn parse_config() -> Config {
         resolvers: args.resolvers.unwrap_or_else(default_resolvers),
         record_type: args.record_type,
         timeout: Duration::from_millis(args.timeout),
+        rounds: args.rounds,
     }
 }
 
@@ -253,10 +260,34 @@ mod tests {
     }
 
     #[test]
+    fn rounds_default_is_one() {
+        let args = Args::try_parse_from(["dns-race", "example.com"]).expect("valid arguments");
+        assert_eq!(args.rounds, 1);
+    }
+
+    #[test]
+    fn rounds_parses_positive_values() {
+        let args = Args::try_parse_from(["dns-race", "example.com", "--rounds", "5"])
+            .expect("valid rounds value");
+        assert_eq!(args.rounds, 5);
+    }
+
+    #[test]
+    fn rounds_rejects_zero_and_non_numeric() {
+        for input in ["0", "abc"] {
+            assert!(
+                Args::try_parse_from(["dns-race", "example.com", "--rounds", input]).is_err(),
+                "{input} should be rejected"
+            );
+        }
+    }
+
+    #[test]
     fn defaults_match_documented_interface() {
         let resolvers = default_resolvers();
         assert_eq!(resolvers.len(), 3);
         assert!(resolvers.iter().all(|addr| addr.port() == 53));
         assert_eq!(DEFAULT_TIMEOUT_MS, 2000);
+        assert_eq!(DEFAULT_ROUNDS, 1);
     }
 }

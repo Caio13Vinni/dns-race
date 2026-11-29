@@ -80,6 +80,7 @@ mod tests {
             resolvers,
             record_type: RecordType::A,
             timeout,
+            rounds: 1,
         }
     }
 
