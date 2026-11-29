@@ -410,7 +410,10 @@ mod tests {
     "avg_latency_ms": 20.0
   }
 }"#;
-        assert_eq!(render_json_report(&test_config(resolvers, 2), &rounds), expected);
+        assert_eq!(
+            render_json_report(&test_config(resolvers, 2), &rounds),
+            expected
+        );
     }
 
     #[tokio::test]

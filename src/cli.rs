@@ -296,8 +296,8 @@ mod tests {
 
     #[test]
     fn json_flag_parses() {
-        let args = Args::try_parse_from(["dns-race", "example.com", "--json"])
-            .expect("valid arguments");
+        let args =
+            Args::try_parse_from(["dns-race", "example.com", "--json"]).expect("valid arguments");
         assert!(args.json);
     }
 
