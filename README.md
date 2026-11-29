@@ -24,12 +24,12 @@ Implemented:
 - Multiple benchmark rounds (`--rounds`) with per-resolver min/avg/max latency summary.
 - Per-resolver latency measurement, answer and minimum-TTL reporting, fastest-resolver identification.
 - Human-readable terminal output.
+- Stable, versioned JSON output (`--json`) for automation and CI/CD.
 - Exit codes suitable for scripts and CI/CD (0 = at least one resolver answered, 1 = all failed, 2 = usage error).
 
 Planned for the initial release:
 
 - IP set normalization and cross-resolver divergence detection.
-- Stable JSON output.
 
 ## Technologies
 
@@ -59,6 +59,7 @@ dns-race example.com --resolvers 1.1.1.1,8.8.8.8
 dns-race example.com --record-type aaaa
 dns-race example.com --timeout 500
 dns-race example.com --rounds 5
+dns-race example.com --json
 dns-race github.com -r 127.0.0.1:53,1.1.1.1:53
 ```
 
@@ -71,8 +72,9 @@ dns-race github.com -r 127.0.0.1:53,1.1.1.1:53
 | `--record-type <TYPE>` | | Record type: `a` or `aaaa`. | `a` |
 | `--timeout <MS>` | | Per-query timeout in milliseconds. | `2000` |
 | `--rounds <N>` | | Number of sequential benchmark rounds; with `N > 1`, a per-resolver min/avg/max summary is printed. | `1` |
+| `--json` | | Print the report as a single JSON document (schema `version: 1`) on stdout instead of the terminal report. | off |
 
-Run `dns-race --help` for the authoritative reference. `--json` is planned but not implemented yet.
+Run `dns-race --help` for the authoritative reference.
 
 ## Architecture
 
