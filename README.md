@@ -21,13 +21,13 @@ Implemented:
 - A and AAAA record types.
 - Built-in default resolvers (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) and custom resolvers (`IP` or `IP:port`, IPv4 and IPv6).
 - Configurable per-query timeout.
+- Multiple benchmark rounds (`--rounds`) with per-resolver min/avg/max latency summary.
 - Per-resolver latency measurement, answer and minimum-TTL reporting, fastest-resolver identification.
 - Human-readable terminal output.
 - Exit codes suitable for scripts and CI/CD (0 = at least one resolver answered, 1 = all failed, 2 = usage error).
 
 Planned for the initial release:
 
-- Multiple benchmark rounds.
 - IP set normalization and cross-resolver divergence detection.
 - Stable JSON output.
 
@@ -58,6 +58,7 @@ dns-race example.com                          # query default resolvers
 dns-race example.com --resolvers 1.1.1.1,8.8.8.8
 dns-race example.com --record-type aaaa
 dns-race example.com --timeout 500
+dns-race example.com --rounds 5
 dns-race github.com -r 127.0.0.1:53,1.1.1.1:53
 ```
 
@@ -69,8 +70,9 @@ dns-race github.com -r 127.0.0.1:53,1.1.1.1:53
 | `--resolvers <LIST>` | `-r` | Comma-separated resolvers as `IP` or `IP:port` (numeric IPs only). | `1.1.1.1,8.8.8.8,9.9.9.9` |
 | `--record-type <TYPE>` | | Record type: `a` or `aaaa`. | `a` |
 | `--timeout <MS>` | | Per-query timeout in milliseconds. | `2000` |
+| `--rounds <N>` | | Number of sequential benchmark rounds; with `N > 1`, a per-resolver min/avg/max summary is printed. | `1` |
 
-Run `dns-race --help` for the authoritative reference. `--rounds` and `--json` are planned but not implemented yet.
+Run `dns-race --help` for the authoritative reference. `--json` is planned but not implemented yet.
 
 ## Architecture
 
