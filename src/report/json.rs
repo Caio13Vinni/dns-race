@@ -161,8 +161,10 @@ fn fastest_from_stats(stats: &[ResolverStats]) -> Option<JsonFastest> {
         })
 }
 
+/// Converts a latency to milliseconds, rounded to 2 decimals (same precision
+/// as the terminal report) so the JSON stays a clean, stable contract.
 fn to_ms(latency: Duration) -> f64 {
-    latency.as_secs_f64() * 1000.0
+    (latency.as_secs_f64() * 100_000.0).round() / 100.0
 }
 
 #[cfg(test)]
