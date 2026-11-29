@@ -103,6 +103,7 @@ mod tests {
             record_type: RecordType::A,
             timeout,
             rounds,
+            json: false,
         }
     }
 
