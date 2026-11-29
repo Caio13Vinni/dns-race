@@ -22,6 +22,7 @@ pub struct Config {
     pub record_type: RecordType,
     pub timeout: Duration,
     pub rounds: u32,
+    pub json: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -50,6 +51,10 @@ struct Args {
     /// Number of benchmark rounds to run sequentially
     #[arg(long, value_name = "N", default_value_t = DEFAULT_ROUNDS, value_parser = clap::value_parser!(u32).range(1..))]
     rounds: u32,
+
+    /// Print the report as JSON on stdout instead of the terminal report
+    #[arg(long)]
+    json: bool,
 }
 
 /// Parses the command line into a validated [`Config`].
@@ -63,6 +68,7 @@ pub fn parse_config() -> Config {
         record_type: args.record_type,
         timeout: Duration::from_millis(args.timeout),
         rounds: args.rounds,
+        json: args.json,
     }
 }
 
@@ -280,6 +286,19 @@ mod tests {
                 "{input} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn json_flag_defaults_to_false() {
+        let args = Args::try_parse_from(["dns-race", "example.com"]).expect("valid arguments");
+        assert!(!args.json);
+    }
+
+    #[test]
+    fn json_flag_parses() {
+        let args = Args::try_parse_from(["dns-race", "example.com", "--json"])
+            .expect("valid arguments");
+        assert!(args.json);
     }
 
     #[test]
