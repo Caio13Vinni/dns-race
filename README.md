@@ -23,13 +23,10 @@ Implemented:
 - Configurable per-query timeout.
 - Multiple benchmark rounds (`--rounds`) with per-resolver min/avg/max latency summary.
 - Per-resolver latency measurement, answer and minimum-TTL reporting, fastest-resolver identification.
+- Answer-set normalization and cross-resolver divergence detection, with an informational min-TTL comparison.
 - Human-readable terminal output.
 - Stable, versioned JSON output (`--json`) for automation and CI/CD.
-- Exit codes suitable for scripts and CI/CD (0 = at least one resolver answered, 1 = all failed, 2 = usage error).
-
-Planned for the initial release:
-
-- IP set normalization and cross-resolver divergence detection.
+- Exit codes suitable for scripts and CI/CD (0 = all successful resolvers agree, 1 = all failed, 2 = usage error, 3 = divergent answers detected).
 
 ## Technologies
 
@@ -75,6 +72,18 @@ dns-race github.com -r 127.0.0.1:53,1.1.1.1:53
 | `--json` | | Print the report as a single JSON document (schema `version: 1`) on stdout instead of the terminal report. | off |
 
 Run `dns-race --help` for the authoritative reference.
+
+### Divergence detection
+
+After each run, `dns-race` normalizes the answer sets of all successful queries (sorted, deduplicated) and compares them across resolvers. The most frequent set becomes the reference; any successful response with a different set is reported as an outlier:
+
+```text
+Divergence: DETECTED in 1/1 round(s)
+  9.9.9.9:53 returned [1.2.3.4], expected [93.184.215.14]
+TTL: differs across resolvers (min 60s, max 3600s)
+```
+
+The minimum-TTL comparison is informational only: TTLs naturally vary between caches, so they never affect the verdict. When fewer than two queries succeed, the comparison is reported as inconclusive. Divergence sets the exit code to 3 and is also available in the JSON report under the `divergence` key.
 
 ## Architecture
 
