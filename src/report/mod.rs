@@ -2,13 +2,13 @@
 
 pub mod json;
 
-use crate::analysis::{summarize, ResolverStats};
+use crate::analysis::{summarize, DivergenceReport, ResolverStats};
 use crate::cli::Config;
 use crate::engine::query::QueryOutcome;
 use crate::engine::{fastest, ResolverResult, RoundResults};
 
 /// Prints the human-readable report for one race round to stdout.
-pub fn print_report(config: &Config, results: &[ResolverResult]) {
+pub fn print_report(config: &Config, results: &[ResolverResult], divergence: &DivergenceReport) {
     println!(
         "Querying {} records for {} from {} resolver(s) (timeout {} ms)",
         config.record_type,
@@ -30,11 +30,19 @@ pub fn print_report(config: &Config, results: &[ResolverResult]) {
         },
         None => println!("Fastest resolver: none (all queries failed)"),
     }
+    for line in format_divergence(divergence, false) {
+        println!("{line}");
+    }
+    println!("{}", format_ttl(divergence));
 }
 
 /// Prints the human-readable report for a multi-round benchmark to stdout:
 /// one section per round, then a per-resolver summary across all rounds.
-pub fn print_rounds_report(config: &Config, rounds: &[RoundResults]) {
+pub fn print_rounds_report(
+    config: &Config,
+    rounds: &[RoundResults],
+    divergence: &DivergenceReport,
+) {
     println!(
         "Querying {} records for {} from {} resolver(s) (timeout {} ms, {} rounds)",
         config.record_type,
@@ -58,6 +66,60 @@ pub fn print_rounds_report(config: &Config, rounds: &[RoundResults]) {
         println!("{}", format_stats(stat));
     }
     println!("{}", format_fastest(&stats));
+    for line in format_divergence(divergence, true) {
+        println!("{line}");
+    }
+    println!("{}", format_ttl(divergence));
+}
+
+/// Renders the divergence verdict, plus one line per divergent result.
+/// Round numbers are shown only in multi-round reports.
+fn format_divergence(divergence: &DivergenceReport, show_rounds: bool) -> Vec<String> {
+    if divergence.is_inconclusive() {
+        return vec!["Divergence: inconclusive (fewer than 2 successful responses)".to_string()];
+    }
+    if !divergence.detected {
+        return vec![format!(
+            "Divergence: none (all resolvers agree on [{}])",
+            join_ips(&divergence.reference_answers)
+        )];
+    }
+    let mut lines = vec![format!(
+        "Divergence: DETECTED in {}/{} round(s)",
+        divergence.divergent_rounds, divergence.rounds_analyzed
+    )];
+    for outlier in &divergence.outliers {
+        let detail = format!(
+            "{} returned [{}], expected [{}]",
+            outlier.resolver,
+            join_ips(&outlier.answers),
+            join_ips(&divergence.reference_answers)
+        );
+        if show_rounds {
+            lines.push(format!("  round {}: {detail}", outlier.round));
+        } else {
+            lines.push(format!("  {detail}"));
+        }
+    }
+    lines
+}
+
+/// Renders the informational min-TTL comparison across successful responses.
+fn format_ttl(divergence: &DivergenceReport) -> String {
+    match (divergence.ttl_min, divergence.ttl_max) {
+        (Some(min), Some(max)) if min == max => format!("TTL: consistent (min TTL {min}s)"),
+        (Some(min), Some(max)) => {
+            format!("TTL: differs across resolvers (min {min}s, max {max}s)")
+        }
+        _ => "TTL: unknown (no successful responses)".to_string(),
+    }
+}
+
+fn join_ips(ips: &[std::net::IpAddr]) -> String {
+    ips.iter()
+        .map(|ip| ip.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Renders one resolver's cross-round statistics as a summary line.
@@ -236,6 +298,94 @@ mod tests {
         assert_eq!(
             format_fastest(&stats),
             "Fastest resolver: none (all queries failed)"
+        );
+    }
+
+    use crate::analysis::{DivergenceReport, DivergentAnswer};
+
+    fn agreed_divergence() -> DivergenceReport {
+        DivergenceReport {
+            detected: false,
+            successful_queries: 2,
+            rounds_analyzed: 1,
+            divergent_rounds: 0,
+            reference_answers: vec![IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14))],
+            outliers: vec![],
+            ttl_min: Some(3600),
+            ttl_max: Some(3600),
+        }
+    }
+
+    fn divergent_report() -> DivergenceReport {
+        DivergenceReport {
+            detected: true,
+            successful_queries: 3,
+            rounds_analyzed: 2,
+            divergent_rounds: 1,
+            reference_answers: vec![IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14))],
+            outliers: vec![DivergentAnswer {
+                round: 2,
+                resolver: SocketAddr::from(([9, 9, 9, 9], 53)),
+                answers: vec![IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4))],
+            }],
+            ttl_min: Some(60),
+            ttl_max: Some(3600),
+        }
+    }
+
+    #[test]
+    fn divergence_line_reports_agreement() {
+        assert_eq!(
+            format_divergence(&agreed_divergence(), false),
+            vec!["Divergence: none (all resolvers agree on [93.184.215.14])"]
+        );
+    }
+
+    #[test]
+    fn divergence_line_reports_inconclusive_without_two_successes() {
+        let mut report = agreed_divergence();
+        report.successful_queries = 1;
+        assert_eq!(
+            format_divergence(&report, false),
+            vec!["Divergence: inconclusive (fewer than 2 successful responses)"]
+        );
+    }
+
+    #[test]
+    fn divergence_lines_list_outliers_with_round_only_in_multi_round() {
+        let report = divergent_report();
+        assert_eq!(
+            format_divergence(&report, false),
+            vec![
+                "Divergence: DETECTED in 1/2 round(s)",
+                "  9.9.9.9:53 returned [1.2.3.4], expected [93.184.215.14]"
+            ]
+        );
+        assert_eq!(
+            format_divergence(&report, true),
+            vec![
+                "Divergence: DETECTED in 1/2 round(s)",
+                "  round 2: 9.9.9.9:53 returned [1.2.3.4], expected [93.184.215.14]"
+            ]
+        );
+    }
+
+    #[test]
+    fn ttl_line_reports_consistent_differing_and_unknown() {
+        assert_eq!(
+            format_ttl(&agreed_divergence()),
+            "TTL: consistent (min TTL 3600s)"
+        );
+        assert_eq!(
+            format_ttl(&divergent_report()),
+            "TTL: differs across resolvers (min 60s, max 3600s)"
+        );
+        let mut report = agreed_divergence();
+        report.ttl_min = None;
+        report.ttl_max = None;
+        assert_eq!(
+            format_ttl(&report),
+            "TTL: unknown (no successful responses)"
         );
     }
 }

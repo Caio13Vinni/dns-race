@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::analysis::{summarize, ResolverStats};
+use crate::analysis::{summarize, DivergenceReport, ResolverStats};
 use crate::cli::Config;
 use crate::engine::query::{QueryError, QueryOutcome};
 use crate::engine::{ResolverResult, RoundResults};
@@ -25,6 +25,7 @@ struct JsonReport {
     results: Vec<JsonResultEntry>,
     summary: Vec<JsonSummaryEntry>,
     fastest: Option<JsonFastest>,
+    divergence: JsonDivergence,
 }
 
 /// One resolver's outcome in one round. Success entries carry `latency_ms`,
@@ -66,11 +67,65 @@ struct JsonFastest {
     avg_latency_ms: f64,
 }
 
+/// Answer-set comparison across all successful queries. `reference_answers`
+/// is the most frequent normalized set; `outliers` lists every result that
+/// differs from it. `ttl_min`/`ttl_max` are informational and omitted when
+/// no query succeeded.
+#[derive(Debug, Serialize)]
+struct JsonDivergence {
+    detected: bool,
+    successful_queries: u32,
+    divergent_rounds: u32,
+    reference_answers: Vec<String>,
+    outliers: Vec<JsonOutlier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ttl_min: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ttl_max: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+struct JsonOutlier {
+    round: u32,
+    resolver: String,
+    answers: Vec<String>,
+}
+
+impl JsonDivergence {
+    fn from_report(report: &DivergenceReport) -> Self {
+        JsonDivergence {
+            detected: report.detected,
+            successful_queries: report.successful_queries,
+            divergent_rounds: report.divergent_rounds,
+            reference_answers: report
+                .reference_answers
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            outliers: report
+                .outliers
+                .iter()
+                .map(|outlier| JsonOutlier {
+                    round: outlier.round,
+                    resolver: outlier.resolver.to_string(),
+                    answers: outlier.answers.iter().map(ToString::to_string).collect(),
+                })
+                .collect(),
+            ttl_min: report.ttl_min,
+            ttl_max: report.ttl_max,
+        }
+    }
+}
+
 /// Renders the full report as a pretty-printed (2-space indent) JSON document.
 ///
 /// Pure and deterministic: same input, same output. Printing is the caller's
 /// job.
-pub fn render_json_report(config: &Config, rounds: &[RoundResults]) -> String {
+pub fn render_json_report(
+    config: &Config,
+    rounds: &[RoundResults],
+    divergence: &DivergenceReport,
+) -> String {
     let stats = summarize(rounds);
     let report = JsonReport {
         version: JSON_SCHEMA_VERSION,
@@ -89,6 +144,7 @@ pub fn render_json_report(config: &Config, rounds: &[RoundResults]) -> String {
             .collect(),
         summary: stats.iter().map(JsonSummaryEntry::from_stats).collect(),
         fastest: fastest_from_stats(&stats),
+        divergence: JsonDivergence::from_report(divergence),
     };
     // Serializing these plain-data DTOs to a String cannot fail; an error
     // here would be a bug, not a recoverable runtime condition.
@@ -211,7 +267,8 @@ mod tests {
     }
 
     fn render(config: &Config, rounds: &[RoundResults]) -> Value {
-        let json = render_json_report(config, rounds);
+        let divergence = crate::analysis::detect_divergence(rounds);
+        let json = render_json_report(config, rounds, &divergence);
         serde_json::from_str(&json).expect("rendered report is valid JSON")
     }
 
@@ -309,6 +366,76 @@ mod tests {
         )];
         let report = render(&test_config(vec![resolver([1, 1, 1, 1])], 1), &rounds);
         assert!(report["fastest"].is_null());
+    }
+
+    #[test]
+    fn divergence_block_flags_outlier_and_reference_set() {
+        let resolvers = vec![
+            resolver([1, 1, 1, 1]),
+            resolver([8, 8, 8, 8]),
+            resolver([9, 9, 9, 9]),
+        ];
+        let rounds = vec![round(
+            1,
+            vec![
+                (
+                    resolvers[0],
+                    success(10, vec![IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14))], 3600),
+                ),
+                (
+                    resolvers[1],
+                    success(12, vec![IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14))], 3600),
+                ),
+                (
+                    resolvers[2],
+                    success(15, vec![IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4))], 60),
+                ),
+            ],
+        )];
+        let report = render(&test_config(resolvers, 1), &rounds);
+        let divergence = &report["divergence"];
+        assert_eq!(divergence["detected"], true);
+        assert_eq!(divergence["successful_queries"], 3);
+        assert_eq!(divergence["divergent_rounds"], 1);
+        assert_eq!(
+            divergence["reference_answers"],
+            serde_json::json!(["93.184.215.14"])
+        );
+        assert_eq!(
+            divergence["outliers"],
+            serde_json::json!([{
+                "round": 1,
+                "resolver": "9.9.9.9:53",
+                "answers": ["1.2.3.4"]
+            }])
+        );
+        assert_eq!(divergence["ttl_min"], 60);
+        assert_eq!(divergence["ttl_max"], 3600);
+    }
+
+    #[test]
+    fn divergence_omits_ttl_when_nothing_succeeded() {
+        let rounds = vec![round(
+            1,
+            vec![(
+                resolver([1, 1, 1, 1]),
+                QueryOutcome::Failure(QueryError::Timeout),
+            )],
+        )];
+        let report = render(&test_config(vec![resolver([1, 1, 1, 1])], 1), &rounds);
+        let divergence = &report["divergence"];
+        assert_eq!(divergence["detected"], false);
+        assert_eq!(divergence["successful_queries"], 0);
+        assert_eq!(
+            divergence["reference_answers"],
+            serde_json::json!(Vec::<String>::new())
+        );
+        for field in ["ttl_min", "ttl_max"] {
+            assert!(
+                divergence.get(field).is_none(),
+                "divergence must omit {field} without successes"
+            );
+        }
     }
 
     #[test]
@@ -410,10 +537,25 @@ mod tests {
   "fastest": {
     "resolver": "1.1.1.1:53",
     "avg_latency_ms": 20.0
+  },
+  "divergence": {
+    "detected": false,
+    "successful_queries": 2,
+    "divergent_rounds": 0,
+    "reference_answers": [
+      "93.184.215.14"
+    ],
+    "outliers": [],
+    "ttl_min": 1800,
+    "ttl_max": 3600
   }
 }"#;
         assert_eq!(
-            render_json_report(&test_config(resolvers, 2), &rounds),
+            render_json_report(
+                &test_config(resolvers, 2),
+                &rounds,
+                &crate::analysis::detect_divergence(&rounds)
+            ),
             expected
         );
     }
