@@ -1,14 +1,23 @@
 //! Terminal presentation: per-resolver result lines and the fastest summary.
 
 pub mod json;
+pub mod style;
+
+use colored::Color;
 
 use crate::analysis::{summarize, DivergenceReport, ResolverStats};
 use crate::cli::Config;
 use crate::engine::query::QueryOutcome;
 use crate::engine::{fastest, ResolverResult, RoundResults};
+use style::{format_latency, latency_bar, Palette, ANSWERED_SYMBOL, FAILED_SYMBOL};
 
 /// Prints the human-readable report for one race round to stdout.
-pub fn print_report(config: &Config, results: &[ResolverResult], divergence: &DivergenceReport) {
+pub fn print_report(
+    config: &Config,
+    results: &[ResolverResult],
+    divergence: &DivergenceReport,
+    palette: Palette,
+) {
     println!(
         "Querying {} records for {} from {} resolver(s) (timeout {} ms)",
         config.record_type,
@@ -16,23 +25,30 @@ pub fn print_report(config: &Config, results: &[ResolverResult], divergence: &Di
         results.len(),
         config.timeout.as_millis(),
     );
+    let max = max_answered_latency(results);
     for result in results {
-        println!("{}", format_result(result));
+        println!("{}", format_result(result, palette, max));
     }
     match fastest(results) {
         Some(winner) => match &winner.outcome {
             QueryOutcome::Success { latency, .. } | QueryOutcome::NxDomain { latency } => {
                 println!(
-                    "Fastest resolver: {} ({:.2} ms)",
-                    winner.resolver,
-                    latency.as_secs_f64() * 1000.0
+                    "{}",
+                    palette.paint_bold(
+                        &format!(
+                            "Fastest resolver: {} ({:.2} ms)",
+                            winner.resolver,
+                            latency.as_secs_f64() * 1000.0
+                        ),
+                        Color::Green,
+                    )
                 )
             }
             QueryOutcome::Failure(_) => unreachable!("fastest only returns answered queries"),
         },
         None => println!("Fastest resolver: none (all queries failed)"),
     }
-    for line in format_divergence(divergence, false) {
+    for line in format_divergence(divergence, false, palette) {
         println!("{line}");
     }
     println!("{}", format_ttl(divergence));
@@ -44,6 +60,7 @@ pub fn print_rounds_report(
     config: &Config,
     rounds: &[RoundResults],
     divergence: &DivergenceReport,
+    palette: Palette,
 ) {
     println!(
         "Querying {} records for {} from {} resolver(s) (timeout {} ms, {} rounds)",
@@ -55,20 +72,30 @@ pub fn print_rounds_report(
     );
     for round in rounds {
         println!();
-        println!("Round {}/{}", round.round, config.rounds);
+        println!(
+            "{}",
+            palette.paint_bold(
+                &format!("Round {}/{}", round.round, config.rounds),
+                Color::Cyan
+            )
+        );
+        let max = max_answered_latency(&round.results);
         for result in &round.results {
-            println!("{}", format_result(result));
+            println!("{}", format_result(result, palette, max));
         }
     }
 
     let stats = summarize(rounds);
     println!();
-    println!("Summary ({} rounds)", config.rounds);
+    println!(
+        "{}",
+        palette.paint_bold(&format!("Summary ({} rounds)", config.rounds), Color::Cyan)
+    );
     for stat in &stats {
-        println!("{}", format_stats(stat));
+        println!("{}", format_stats(stat, palette));
     }
-    println!("{}", format_fastest(&stats));
-    for line in format_divergence(divergence, true) {
+    println!("{}", format_fastest(&stats, palette));
+    for line in format_divergence(divergence, true, palette) {
         println!("{line}");
     }
     println!("{}", format_ttl(divergence));
@@ -76,22 +103,33 @@ pub fn print_rounds_report(
 
 /// Renders the divergence verdict, plus one line per divergent result.
 /// Round numbers are shown only in multi-round reports.
-fn format_divergence(divergence: &DivergenceReport, show_rounds: bool) -> Vec<String> {
+fn format_divergence(
+    divergence: &DivergenceReport,
+    show_rounds: bool,
+    palette: Palette,
+) -> Vec<String> {
     if divergence.is_inconclusive() {
-        return vec![
-            "Divergence: inconclusive (fewer than 2 responses with answers to compare)".to_string(),
-        ];
-    }
-    if !divergence.detected {
-        return vec![format!(
-            "Divergence: none (all resolvers agree on [{}])",
-            join_ips(&divergence.reference_answers)
+        return vec![palette.paint(
+            "Divergence: inconclusive (fewer than 2 responses with answers to compare)",
+            Color::Yellow,
         )];
     }
-    let mut lines = vec![format!(
-        "Divergence: DETECTED in {}/{} round(s) (answers differ from the reference set; \
-         this can be legitimate, e.g. load balancing or CDNs)",
-        divergence.divergent_rounds, divergence.rounds_analyzed
+    if !divergence.detected {
+        return vec![palette.paint(
+            &format!(
+                "Divergence: none (all resolvers agree on [{}])",
+                join_ips(&divergence.reference_answers)
+            ),
+            Color::Green,
+        )];
+    }
+    let mut lines = vec![palette.paint_bold(
+        &format!(
+            "Divergence: DETECTED in {}/{} round(s) (answers differ from the reference set; \
+             this can be legitimate, e.g. load balancing or CDNs)",
+            divergence.divergent_rounds, divergence.rounds_analyzed
+        ),
+        Color::Red,
     )];
     for outlier in &divergence.outliers {
         let detail = format!(
@@ -128,17 +166,17 @@ fn join_ips(ips: &[std::net::IpAddr]) -> String {
 }
 
 /// Renders one resolver's cross-round statistics as a summary line.
-fn format_stats(stats: &ResolverStats) -> String {
+fn format_stats(stats: &ResolverStats, palette: Palette) -> String {
     let status = format!(
         "{:<22} {}/{} ok",
         stats.resolver, stats.successes, stats.rounds
     );
     match (stats.min_latency, stats.avg_latency, stats.max_latency) {
         (Some(min), Some(avg), Some(max)) => format!(
-            "{status}  min {:.2} ms  avg {:.2} ms  max {:.2} ms",
-            min.as_secs_f64() * 1000.0,
-            avg.as_secs_f64() * 1000.0,
-            max.as_secs_f64() * 1000.0,
+            "{status}  min {}  avg {}  max {}",
+            format_latency(palette, min),
+            format_latency(palette, avg),
+            format_latency(palette, max),
         ),
         _ => format!("{status}  (no successful responses)"),
     }
@@ -146,22 +184,44 @@ fn format_stats(stats: &ResolverStats) -> String {
 
 /// Renders the fastest-resolver line: the lowest average latency among
 /// resolvers with at least one success.
-fn format_fastest(stats: &[ResolverStats]) -> String {
+fn format_fastest(stats: &[ResolverStats], palette: Palette) -> String {
     match stats
         .iter()
         .filter_map(|stat| stat.avg_latency.map(|avg| (stat.resolver, avg)))
         .min_by_key(|(_, avg)| *avg)
     {
-        Some((resolver, avg)) => format!(
-            "Fastest resolver: {} (avg {:.2} ms)",
-            resolver,
-            avg.as_secs_f64() * 1000.0
+        Some((resolver, avg)) => palette.paint_bold(
+            &format!(
+                "Fastest resolver: {} (avg {:.2} ms)",
+                resolver,
+                avg.as_secs_f64() * 1000.0
+            ),
+            Color::Green,
         ),
         None => "Fastest resolver: none (all queries failed)".to_string(),
     }
 }
 
-fn format_result(result: &ResolverResult) -> String {
+/// The slowest latency among answered queries (success or NXDOMAIN), used
+/// as the scale for the latency bars of a round.
+fn max_answered_latency(results: &[ResolverResult]) -> Option<std::time::Duration> {
+    results
+        .iter()
+        .filter_map(|result| match &result.outcome {
+            QueryOutcome::Success { latency, .. } | QueryOutcome::NxDomain { latency } => {
+                Some(*latency)
+            }
+            QueryOutcome::Failure(_) => None,
+        })
+        .max()
+}
+
+fn format_result(
+    result: &ResolverResult,
+    palette: Palette,
+    max: Option<std::time::Duration>,
+) -> String {
+    let resolver = format!("{:<22}", result.resolver.to_string());
     match &result.outcome {
         QueryOutcome::Success {
             latency,
@@ -174,19 +234,44 @@ fn format_result(result: &ResolverResult) -> String {
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "{:<22} {:>8.2} ms  [{}]  (min TTL: {}s)",
-                result.resolver,
-                latency.as_secs_f64() * 1000.0,
+                "{} {} {}  {}  [{}]  (min TTL: {}s)",
+                palette.paint(ANSWERED_SYMBOL, Color::Green),
+                palette.paint_bold(&resolver, Color::White),
+                format_latency(palette, *latency),
+                bar_or_placeholder(result, palette, max),
                 answers,
                 min_ttl
             )
         }
         QueryOutcome::NxDomain { latency } => format!(
-            "{:<22} {:>8.2} ms  NXDOMAIN (name does not exist)",
-            result.resolver,
-            latency.as_secs_f64() * 1000.0,
+            "{} {} {}  {}  NXDOMAIN (name does not exist)",
+            palette.paint(ANSWERED_SYMBOL, Color::Green),
+            palette.paint_bold(&resolver, Color::White),
+            format_latency(palette, *latency),
+            bar_or_placeholder(result, palette, max),
         ),
-        QueryOutcome::Failure(err) => format!("{:<22} {err}", result.resolver),
+        QueryOutcome::Failure(err) => format!(
+            "{} {} {}",
+            palette.paint(FAILED_SYMBOL, Color::Red),
+            palette.paint_bold(&resolver, Color::White),
+            palette.dim(&err.to_string()),
+        ),
+    }
+}
+
+/// The latency bar for an answered query, scaled to the round's maximum.
+fn bar_or_placeholder(
+    result: &ResolverResult,
+    palette: Palette,
+    max: Option<std::time::Duration>,
+) -> colored::ColoredString {
+    let latency = match &result.outcome {
+        QueryOutcome::Success { latency, .. } | QueryOutcome::NxDomain { latency } => *latency,
+        QueryOutcome::Failure(_) => unreachable!("failures have no latency bar"),
+    };
+    match max {
+        Some(max) => latency_bar(palette, latency, max),
+        None => colored::ColoredString::from(""),
     }
 }
 
@@ -243,17 +328,67 @@ mod tests {
     }
 
     #[test]
-    fn result_line_renders_nxdomain_with_latency() {
+    fn result_line_renders_nxdomain_with_latency_and_bar() {
         let result = ResolverResult {
             resolver: SocketAddr::from(([1, 1, 1, 1], 53)),
             outcome: QueryOutcome::NxDomain {
                 latency: Duration::from_millis(9),
             },
         };
+        let max = Some(Duration::from_millis(9));
         assert_eq!(
-            format_result(&result),
-            "1.1.1.1:53                 9.00 ms  NXDOMAIN (name does not exist)"
+            format_result(&result, Palette::Plain, max),
+            "✓ 1.1.1.1:53                 9.00 ms  ████████████████████  NXDOMAIN (name does not exist)"
         );
+    }
+
+    #[test]
+    fn result_line_renders_success_with_answers_and_ttl() {
+        let result = ResolverResult {
+            resolver: SocketAddr::from(([1, 1, 1, 1], 53)),
+            outcome: QueryOutcome::Success {
+                latency: Duration::from_millis(10),
+                answers: vec![IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14))],
+                min_ttl: 3600,
+            },
+        };
+        let max = Some(Duration::from_millis(20));
+        assert_eq!(
+            format_result(&result, Palette::Plain, max),
+            "✓ 1.1.1.1:53                10.00 ms  ██████████░░░░░░░░░░  [93.184.215.14]  (min TTL: 3600s)"
+        );
+    }
+
+    #[test]
+    fn result_line_marks_failures_with_the_failure_symbol() {
+        let result = ResolverResult {
+            resolver: SocketAddr::from(([1, 1, 1, 1], 53)),
+            outcome: QueryOutcome::Failure(QueryError::Timeout),
+        };
+        assert_eq!(
+            format_result(&result, Palette::Plain, None),
+            "✗ 1.1.1.1:53             timeout"
+        );
+    }
+
+    #[test]
+    fn plain_lines_have_no_ansi_codes_but_ansi_lines_do() {
+        let result = ResolverResult {
+            resolver: SocketAddr::from(([1, 1, 1, 1], 53)),
+            outcome: QueryOutcome::Success {
+                latency: Duration::from_millis(10),
+                answers: vec![IpAddr::V4(Ipv4Addr::new(93, 184, 215, 14))],
+                min_ttl: 3600,
+            },
+        };
+        let max = Some(Duration::from_millis(20));
+        let plain = format_result(&result, Palette::Plain, max);
+        assert!(!plain.contains('\u{1b}'), "plain mode: {plain:?}");
+        // `colored` suppresses colors when stdout is not a TTY (as under
+        // cargo test); force it on for the ANSI assertion.
+        colored::control::set_override(true);
+        let ansi = format_result(&result, Palette::Ansi, max);
+        assert!(ansi.contains('\u{1b}'), "ANSI mode: {ansi:?}");
     }
 
     #[test]
@@ -267,8 +402,8 @@ mod tests {
             max_latency: Some(Duration::from_millis(30)),
         };
         assert_eq!(
-            format_stats(&stats),
-            "1.1.1.1:53             2/3 ok  min 10.00 ms  avg 20.00 ms  max 30.00 ms"
+            format_stats(&stats, Palette::Plain),
+            "1.1.1.1:53             2/3 ok  min    10.00 ms  avg    20.00 ms  max    30.00 ms"
         );
     }
 
@@ -283,7 +418,7 @@ mod tests {
             max_latency: None,
         };
         assert_eq!(
-            format_stats(&stats),
+            format_stats(&stats, Palette::Plain),
             "9.9.9.9:53             0/3 ok  (no successful responses)"
         );
     }
@@ -317,7 +452,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            format_fastest(&stats),
+            format_fastest(&stats, Palette::Plain),
             "Fastest resolver: 8.8.8.8:53 (avg 12.00 ms)"
         );
     }
@@ -333,7 +468,7 @@ mod tests {
             max_latency: None,
         }];
         assert_eq!(
-            format_fastest(&stats),
+            format_fastest(&stats, Palette::Plain),
             "Fastest resolver: none (all queries failed)"
         );
     }
@@ -373,7 +508,7 @@ mod tests {
     #[test]
     fn divergence_line_reports_agreement() {
         assert_eq!(
-            format_divergence(&agreed_divergence(), false),
+            format_divergence(&agreed_divergence(), false, Palette::Plain),
             vec!["Divergence: none (all resolvers agree on [93.184.215.14])"]
         );
     }
@@ -383,7 +518,7 @@ mod tests {
         let mut report = agreed_divergence();
         report.successful_queries = 1;
         assert_eq!(
-            format_divergence(&report, false),
+            format_divergence(&report, false, Palette::Plain),
             vec!["Divergence: inconclusive (fewer than 2 responses with answers to compare)"]
         );
     }
@@ -392,7 +527,7 @@ mod tests {
     fn divergence_lines_list_outliers_with_round_only_in_multi_round() {
         let report = divergent_report();
         assert_eq!(
-            format_divergence(&report, false),
+            format_divergence(&report, false, Palette::Plain),
             vec![
                 "Divergence: DETECTED in 1/2 round(s) (answers differ from the reference set; \
                  this can be legitimate, e.g. load balancing or CDNs)",
@@ -400,7 +535,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            format_divergence(&report, true),
+            format_divergence(&report, true, Palette::Plain),
             vec![
                 "Divergence: DETECTED in 1/2 round(s) (answers differ from the reference set; \
                  this can be legitimate, e.g. load balancing or CDNs)",
