@@ -23,10 +23,11 @@ Implemented:
 - Configurable per-query timeout.
 - Multiple benchmark rounds (`--rounds`) with per-resolver min/avg/max latency summary.
 - Per-resolver latency measurement, answer and minimum-TTL reporting, fastest-resolver identification.
+- NXDOMAIN handled as a valid negative response (dedicated status, latency preserved), not as a protocol error.
 - Answer-set normalization and cross-resolver divergence detection, with an informational min-TTL comparison.
 - Human-readable terminal output.
 - Stable, versioned JSON output (`--json`) for automation and CI/CD.
-- Exit codes suitable for scripts and CI/CD (0 = all successful resolvers agree, 1 = all failed, 2 = usage error, 3 = divergent answers detected).
+- Exit codes suitable for scripts and CI/CD (0 = at least one resolver answered and all successful resolvers agree, 1 = all queries failed, 2 = usage error, 3 = divergent answers detected).
 
 ## Technologies
 
@@ -65,7 +66,7 @@ dns-race github.com -r 127.0.0.1:53,1.1.1.1:53
 | Argument | Short | Description | Default |
 | --- | --- | --- | --- |
 | `<DOMAIN>` | | Domain name to query (positional, required). | — |
-| `--resolvers <LIST>` | `-r` | Comma-separated resolvers as `IP` or `IP:port` (numeric IPs only). | `1.1.1.1,8.8.8.8,9.9.9.9` |
+| `--resolvers <LIST>` | `-r` | Comma-separated resolvers as `IP` or `IP:port` (numeric IPs only). Duplicate entries are removed, keeping the first occurrence. | `1.1.1.1,8.8.8.8,9.9.9.9` |
 | `--record-type <TYPE>` | | Record type: `a` or `aaaa`. | `a` |
 | `--timeout <MS>` | | Per-query timeout in milliseconds. | `2000` |
 | `--rounds <N>` | | Number of sequential benchmark rounds; with `N > 1`, a per-resolver min/avg/max summary is printed. | `1` |
@@ -78,12 +79,22 @@ Run `dns-race --help` for the authoritative reference.
 After each run, `dns-race` normalizes the answer sets of all successful queries (sorted, deduplicated) and compares them across resolvers. The most frequent set becomes the reference; any successful response with a different set is reported as an outlier:
 
 ```text
-Divergence: DETECTED in 1/1 round(s)
-  9.9.9.9:53 returned [1.2.3.4], expected [93.184.215.14]
+Divergence: DETECTED in 1/1 round(s) (answers differ from the reference set; this can be legitimate, e.g. load balancing or CDNs)
+  9.9.9.9:53 returned [1.2.3.4], reference [93.184.215.14]
 TTL: differs across resolvers (min 60s, max 3600s)
 ```
 
-The minimum-TTL comparison is informational only: TTLs naturally vary between caches, so they never affect the verdict. When fewer than two queries succeed, the comparison is reported as inconclusive. Divergence sets the exit code to 3 and is also available in the JSON report under the `divergence` key.
+Divergence means the resolvers returned different answer sets, not that any answer is wrong: load balancing, CDNs, and geographic distribution legitimately produce different answers. The reference set is a comparison baseline, not an assertion of the correct answer.
+
+The minimum-TTL comparison is informational only: TTLs naturally vary between caches, so they never affect the verdict. When fewer than two queries return answers, the comparison is reported as inconclusive — in JSON, `divergence.inconclusive` is `true` and `detected: false` then means "not enough data", not "resolvers agree". NXDOMAIN responses carry no answer set and are excluded from the comparison. Divergence sets the exit code to 3 and is also available in the JSON report under the `divergence` key.
+
+### NXDOMAIN responses
+
+A NXDOMAIN answer is a valid negative DNS response ([RFC 9520](https://www.rfc-editor.org/rfc/rfc9520.html)), not an error. It gets a dedicated `nxdomain` status in the JSON report and keeps its measured latency, so it counts toward per-resolver statistics and the fastest-resolver pick:
+
+```text
+1.1.1.1:53                14.66 ms  NXDOMAIN (name does not exist)
+```
 
 ## Architecture
 
