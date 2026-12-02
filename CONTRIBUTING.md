@@ -62,6 +62,8 @@ Never claim that checks passed if you did not run them. If a check cannot be run
 
 Add or update tests for behavior changes: argument validation, resolver parsing, response normalization, IP set comparison, divergence detection, TTL calculation, timeouts, malformed DNS responses, JSON serialization, and exit codes.
 
+Unit tests live inside each module (`#[cfg(test)]`). End-to-end tests live in `tests/end_to_end.rs`: they spawn the compiled binary against mock DNS resolvers on loopback UDP sockets and assert on exit codes and output, with no external network access required.
+
 ## Commit messages
 
 Use conventional commits, e.g. `feat: add --rounds flag`, `fix: handle NXDOMAIN responses`, `docs: update CLI reference`.
