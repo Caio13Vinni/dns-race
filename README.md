@@ -25,7 +25,7 @@ Implemented:
 - Per-resolver latency measurement, answer and minimum-TTL reporting, fastest-resolver identification.
 - NXDOMAIN handled as a valid negative response (dedicated status, latency preserved), not as a protocol error.
 - Answer-set normalization and cross-resolver divergence detection, with an informational min-TTL comparison.
-- Human-readable terminal output.
+- Human-readable terminal output with per-query latency bars, color-coded latency bands, and a live progress spinner on interactive terminals. Colors follow `NO_COLOR` and are disabled automatically when the output is piped.
 - Stable, versioned JSON output (`--json`) for automation and CI/CD.
 - Exit codes suitable for scripts and CI/CD (0 = at least one resolver answered and all successful resolvers agree, 1 = all queries failed, 2 = usage error, 3 = divergent answers detected).
 
@@ -36,6 +36,7 @@ Implemented:
 - **Clap** — CLI argument parsing.
 - **Hickory Proto** — DNS packet construction and parsing.
 - **UDP** — DNS transport.
+- **colored / indicatif** — terminal colors and the live progress spinner.
 
 ## Installation
 
@@ -59,6 +60,18 @@ dns-race example.com --timeout 500
 dns-race example.com --rounds 5
 dns-race example.com --json
 dns-race github.com -r 127.0.0.1:53,1.1.1.1:53
+```
+
+On an interactive terminal, resolvers are marked with `✓`/`✗`, each answered query shows a latency bar scaled to the slowest response of the round, and latencies are color-coded (green ≤ 30 ms, yellow ≤ 100 ms, red above):
+
+```text
+Querying A records for github.com. from 3 resolver(s) (timeout 2000 ms)
+✓ 1.1.1.1:53                12.14 ms  ██░░░░░░░░░░░░░░░░░░  [4.228.31.150]  (min TTL: 2s)
+✓ 8.8.8.8:53               144.34 ms  ████████████████████  [4.228.31.150]  (min TTL: 60s)
+✓ 9.9.9.9:53                12.05 ms  ██░░░░░░░░░░░░░░░░░░  [4.228.31.150]  (min TTL: 34s)
+Fastest resolver: 9.9.9.9:53 (12.05 ms)
+Divergence: none (all resolvers agree on [4.228.31.150])
+TTL: differs across resolvers (min 2s, max 60s)
 ```
 
 ### CLI reference
@@ -93,7 +106,7 @@ The minimum-TTL comparison is informational only: TTLs naturally vary between ca
 A NXDOMAIN answer is a valid negative DNS response ([RFC 9520](https://www.rfc-editor.org/rfc/rfc9520.html)), not an error. It gets a dedicated `nxdomain` status in the JSON report and keeps its measured latency, so it counts toward per-resolver statistics and the fastest-resolver pick:
 
 ```text
-1.1.1.1:53                14.66 ms  NXDOMAIN (name does not exist)
+✓ 1.1.1.1:53                14.66 ms  ███████░░░░░░░░░░░░░  NXDOMAIN (name does not exist)
 ```
 
 ## Architecture
