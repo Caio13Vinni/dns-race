@@ -60,16 +60,27 @@ struct Args {
 /// Parses the command line into a validated [`Config`].
 ///
 /// Invalid input is rejected by clap with a usage error (exit code 2).
+/// Duplicate resolvers are removed, keeping the first occurrence, so repeated
+/// entries cannot bias statistics or the divergence reference.
 pub fn parse_config() -> Config {
     let args = Args::parse();
     Config {
         domain: args.domain,
-        resolvers: args.resolvers.unwrap_or_else(default_resolvers),
+        resolvers: dedup_resolvers(args.resolvers.unwrap_or_else(default_resolvers)),
         record_type: args.record_type,
         timeout: Duration::from_millis(args.timeout),
         rounds: args.rounds,
         json: args.json,
     }
+}
+
+/// Removes duplicate resolvers, preserving the order of first occurrence.
+fn dedup_resolvers(resolvers: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let mut seen = std::collections::HashSet::with_capacity(resolvers.len());
+    resolvers
+        .into_iter()
+        .filter(|addr| seen.insert(*addr))
+        .collect()
 }
 
 /// Parses and validates a domain name, normalizing it to an absolute (FQDN) name.
@@ -220,6 +231,25 @@ mod tests {
                 "{input} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn duplicate_resolvers_are_removed_keeping_first_occurrence() {
+        let deduped = dedup_resolvers(vec![
+            SocketAddr::from(([1, 1, 1, 1], 53)),
+            SocketAddr::from(([8, 8, 8, 8], 53)),
+            SocketAddr::from(([1, 1, 1, 1], 53)),
+            SocketAddr::from(([1, 1, 1, 1], 5353)),
+        ]);
+        assert_eq!(
+            deduped,
+            vec![
+                SocketAddr::from(([1, 1, 1, 1], 53)),
+                SocketAddr::from(([8, 8, 8, 8], 53)),
+                SocketAddr::from(([1, 1, 1, 1], 5353)),
+            ],
+            "same IP with a different port is a different resolver"
+        );
     }
 
     #[test]
