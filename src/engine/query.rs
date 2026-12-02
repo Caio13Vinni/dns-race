@@ -21,6 +21,11 @@ pub enum QueryOutcome {
         answers: Vec<IpAddr>,
         min_ttl: u32,
     },
+    /// Valid negative response (RFC 9520): the name does not exist. This is
+    /// not an error — the resolver answered correctly, so the latency counts.
+    NxDomain {
+        latency: Duration,
+    },
     Failure(QueryError),
 }
 
@@ -31,7 +36,8 @@ pub enum QueryError {
     Timeout,
     /// A socket or I/O error (bind, send, receive).
     Network(String),
-    /// The response was malformed, mismatched, or carried a non-NOERROR rcode.
+    /// The response was malformed, mismatched, or carried a non-NOERROR rcode
+    /// other than NXDOMAIN (which is a valid negative response).
     Protocol(String),
 }
 
@@ -104,12 +110,13 @@ async fn exchange(
 
     let response = Message::from_vec(&buffer[..len])
         .map_err(|e| QueryError::Protocol(format!("malformed response: {e}")))?;
-    parse_response(&request, &response, record_type).map(|(answers, min_ttl)| {
-        QueryOutcome::Success {
+    parse_response(&request, &response, record_type).map(|parsed| match parsed {
+        ParsedResponse::Answers { answers, min_ttl } => QueryOutcome::Success {
             latency,
             answers,
             min_ttl,
-        }
+        },
+        ParsedResponse::NxDomain => QueryOutcome::NxDomain { latency },
     })
 }
 
@@ -120,15 +127,26 @@ fn build_query(domain: &Name, record_type: RecordType) -> Message {
     message
 }
 
+/// Valid response content extracted from a DNS reply.
+#[derive(Debug)]
+enum ParsedResponse {
+    Answers {
+        answers: Vec<IpAddr>,
+        min_ttl: u32,
+    },
+    /// The resolver authoritatively reported the name does not exist.
+    NxDomain,
+}
+
 /// Validates the response against the request and extracts the answers.
 ///
-/// Returns `(answers, min_ttl)` on success, or the reason the response was
-/// rejected as a protocol error.
+/// NXDOMAIN is a valid negative response, not an error. Other non-NOERROR
+/// rcodes are rejected as protocol errors.
 fn parse_response(
     request: &Message,
     response: &Message,
     record_type: RecordType,
-) -> Result<(Vec<IpAddr>, u32), QueryError> {
+) -> Result<ParsedResponse, QueryError> {
     if response.metadata.id != request.metadata.id {
         return Err(QueryError::Protocol(format!(
             "response id {} does not match query id {}",
@@ -136,8 +154,10 @@ fn parse_response(
         )));
     }
     let rcode = response.metadata.response_code;
-    if rcode != ResponseCode::NoError {
-        return Err(QueryError::Protocol(format!("server returned {rcode}")));
+    match rcode {
+        ResponseCode::NoError => {}
+        ResponseCode::NXDomain => return Ok(ParsedResponse::NxDomain),
+        _ => return Err(QueryError::Protocol(format!("server returned {rcode}"))),
     }
 
     let mut answers = Vec::new();
@@ -160,7 +180,7 @@ fn parse_response(
             "response contains no {record_type} records"
         )));
     }
-    Ok((answers, min_ttl))
+    Ok(ParsedResponse::Answers { answers, min_ttl })
 }
 
 #[cfg(test)]
@@ -184,6 +204,40 @@ mod tests {
         assert_ne!(
             query.metadata.id, other.metadata.id,
             "query ids should be randomized"
+        );
+    }
+
+    fn response_to(request: &Message) -> Message {
+        let mut response = Message::new(request.metadata.id, MessageType::Response, OpCode::Query);
+        response.metadata.recursion_available = true;
+        response
+    }
+
+    #[test]
+    fn nxdomain_is_a_valid_negative_response_not_a_protocol_error() {
+        let request = build_query(&test_domain(), RecordType::A);
+        let mut response = response_to(&request);
+        response.metadata.response_code = ResponseCode::NXDomain;
+
+        let parsed = parse_response(&request, &response, RecordType::A)
+            .expect("NXDOMAIN is a valid response");
+        assert!(
+            matches!(parsed, ParsedResponse::NxDomain),
+            "expected NxDomain, got {parsed:?}"
+        );
+    }
+
+    #[test]
+    fn other_rcodes_remain_protocol_errors() {
+        let request = build_query(&test_domain(), RecordType::A);
+        let mut response = response_to(&request);
+        response.metadata.response_code = ResponseCode::ServFail;
+
+        let err = parse_response(&request, &response, RecordType::A)
+            .expect_err("SERVFAIL is a protocol error");
+        assert!(
+            matches!(err, QueryError::Protocol(_)),
+            "expected Protocol, got {err:?}"
         );
     }
 
@@ -230,6 +284,7 @@ mod tests {
                 assert!(!answers.is_empty());
                 assert!(min_ttl > 0);
             }
+            QueryOutcome::NxDomain { .. } => panic!("example.com unexpectedly NXDOMAIN"),
             QueryOutcome::Failure(err) => panic!("live query failed: {err}"),
         }
     }

@@ -21,12 +21,14 @@ pub fn print_report(config: &Config, results: &[ResolverResult], divergence: &Di
     }
     match fastest(results) {
         Some(winner) => match &winner.outcome {
-            QueryOutcome::Success { latency, .. } => println!(
-                "Fastest resolver: {} ({:.2} ms)",
-                winner.resolver,
-                latency.as_secs_f64() * 1000.0
-            ),
-            QueryOutcome::Failure(_) => unreachable!("fastest only returns successes"),
+            QueryOutcome::Success { latency, .. } | QueryOutcome::NxDomain { latency } => {
+                println!(
+                    "Fastest resolver: {} ({:.2} ms)",
+                    winner.resolver,
+                    latency.as_secs_f64() * 1000.0
+                )
+            }
+            QueryOutcome::Failure(_) => unreachable!("fastest only returns answered queries"),
         },
         None => println!("Fastest resolver: none (all queries failed)"),
     }
@@ -76,7 +78,9 @@ pub fn print_rounds_report(
 /// Round numbers are shown only in multi-round reports.
 fn format_divergence(divergence: &DivergenceReport, show_rounds: bool) -> Vec<String> {
     if divergence.is_inconclusive() {
-        return vec!["Divergence: inconclusive (fewer than 2 successful responses)".to_string()];
+        return vec![
+            "Divergence: inconclusive (fewer than 2 responses with answers to compare)".to_string(),
+        ];
     }
     if !divergence.detected {
         return vec![format!(
@@ -85,12 +89,13 @@ fn format_divergence(divergence: &DivergenceReport, show_rounds: bool) -> Vec<St
         )];
     }
     let mut lines = vec![format!(
-        "Divergence: DETECTED in {}/{} round(s)",
+        "Divergence: DETECTED in {}/{} round(s) (answers differ from the reference set; \
+         this can be legitimate, e.g. load balancing or CDNs)",
         divergence.divergent_rounds, divergence.rounds_analyzed
     )];
     for outlier in &divergence.outliers {
         let detail = format!(
-            "{} returned [{}], expected [{}]",
+            "{} returned [{}], reference [{}]",
             outlier.resolver,
             join_ips(&outlier.answers),
             join_ips(&divergence.reference_answers)
@@ -176,15 +181,24 @@ fn format_result(result: &ResolverResult) -> String {
                 min_ttl
             )
         }
+        QueryOutcome::NxDomain { latency } => format!(
+            "{:<22} {:>8.2} ms  NXDOMAIN (name does not exist)",
+            result.resolver,
+            latency.as_secs_f64() * 1000.0,
+        ),
         QueryOutcome::Failure(err) => format!("{:<22} {err}", result.resolver),
     }
 }
 
-/// True when at least one resolver answered successfully (drives exit code).
+/// True when at least one resolver answered, with records or a valid negative
+/// (NXDOMAIN) response (drives exit code).
 pub fn any_success(results: &[ResolverResult]) -> bool {
-    results
-        .iter()
-        .any(|result| matches!(result.outcome, QueryOutcome::Success { .. }))
+    results.iter().any(|result| {
+        matches!(
+            result.outcome,
+            QueryOutcome::Success { .. } | QueryOutcome::NxDomain { .. }
+        )
+    })
 }
 
 #[cfg(test)]
@@ -217,6 +231,29 @@ mod tests {
             },
         ];
         assert!(any_success(&mixed));
+
+        // NXDOMAIN is a valid answer, not a failure.
+        let nxdomain = vec![ResolverResult {
+            resolver: SocketAddr::from(([1, 1, 1, 1], 53)),
+            outcome: QueryOutcome::NxDomain {
+                latency: Duration::from_millis(9),
+            },
+        }];
+        assert!(any_success(&nxdomain));
+    }
+
+    #[test]
+    fn result_line_renders_nxdomain_with_latency() {
+        let result = ResolverResult {
+            resolver: SocketAddr::from(([1, 1, 1, 1], 53)),
+            outcome: QueryOutcome::NxDomain {
+                latency: Duration::from_millis(9),
+            },
+        };
+        assert_eq!(
+            format_result(&result),
+            "1.1.1.1:53                 9.00 ms  NXDOMAIN (name does not exist)"
+        );
     }
 
     #[test]
@@ -347,7 +384,7 @@ mod tests {
         report.successful_queries = 1;
         assert_eq!(
             format_divergence(&report, false),
-            vec!["Divergence: inconclusive (fewer than 2 successful responses)"]
+            vec!["Divergence: inconclusive (fewer than 2 responses with answers to compare)"]
         );
     }
 
@@ -357,15 +394,17 @@ mod tests {
         assert_eq!(
             format_divergence(&report, false),
             vec![
-                "Divergence: DETECTED in 1/2 round(s)",
-                "  9.9.9.9:53 returned [1.2.3.4], expected [93.184.215.14]"
+                "Divergence: DETECTED in 1/2 round(s) (answers differ from the reference set; \
+                 this can be legitimate, e.g. load balancing or CDNs)",
+                "  9.9.9.9:53 returned [1.2.3.4], reference [93.184.215.14]"
             ]
         );
         assert_eq!(
             format_divergence(&report, true),
             vec![
-                "Divergence: DETECTED in 1/2 round(s)",
-                "  round 2: 9.9.9.9:53 returned [1.2.3.4], expected [93.184.215.14]"
+                "Divergence: DETECTED in 1/2 round(s) (answers differ from the reference set; \
+                 this can be legitimate, e.g. load balancing or CDNs)",
+                "  round 2: 9.9.9.9:53 returned [1.2.3.4], reference [93.184.215.14]"
             ]
         );
     }
