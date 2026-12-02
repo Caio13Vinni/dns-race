@@ -14,13 +14,14 @@ pub struct ResolverStats {
     pub resolver: SocketAddr,
     /// Total rounds attempted for this resolver.
     pub rounds: u32,
-    /// Rounds that completed successfully.
+    /// Rounds the resolver answered, whether with records (success) or a
+    /// valid negative response (NXDOMAIN).
     pub successes: u32,
-    /// `None` when the resolver never succeeded.
+    /// `None` when the resolver never answered.
     pub min_latency: Option<Duration>,
-    /// Mean latency over successful rounds only (truncated to whole units).
+    /// Mean latency over answered rounds only (truncated to whole units).
     pub avg_latency: Option<Duration>,
-    /// `None` when the resolver never succeeded.
+    /// `None` when the resolver never answered.
     pub max_latency: Option<Duration>,
 }
 
@@ -30,7 +31,9 @@ impl ResolverStats {
         let latencies: Vec<Duration> = outcomes
             .iter()
             .filter_map(|outcome| match outcome {
-                QueryOutcome::Success { latency, .. } => Some(*latency),
+                QueryOutcome::Success { latency, .. } | QueryOutcome::NxDomain { latency } => {
+                    Some(*latency)
+                }
                 QueryOutcome::Failure(_) => None,
             })
             .collect();
@@ -90,9 +93,12 @@ pub struct DivergentAnswer {
 ///
 /// The reference set is the most frequent normalized answer set across all
 /// successes (ties broken by earliest round, then resolver order). A query is
-/// divergent when its set differs from the reference; failed queries are
-/// excluded. TTL extremes are reported for information only and never affect
-/// `detected`.
+/// divergent when its set differs from the reference; failed queries and
+/// NXDOMAIN responses (which carry no answer set) are excluded. TTL extremes
+/// are reported for information only and never affect `detected`.
+///
+/// Divergence means the resolvers disagree, not that any answer is wrong:
+/// load balancing and CDNs legitimately return different address sets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DivergenceReport {
     /// True when at least one successful result differs from the reference.
@@ -220,6 +226,12 @@ mod tests {
         QueryOutcome::Failure(QueryError::Timeout)
     }
 
+    fn nxdomain(ms: u64) -> QueryOutcome {
+        QueryOutcome::NxDomain {
+            latency: Duration::from_millis(ms),
+        }
+    }
+
     fn refs(outcomes: &[QueryOutcome]) -> Vec<&QueryOutcome> {
         outcomes.iter().collect()
     }
@@ -251,6 +263,17 @@ mod tests {
         let outcomes = [success(10), failure(), success(30)];
         let stats = ResolverStats::from_results(resolver([8, 8, 8, 8]), &refs(&outcomes));
         assert_eq!(stats.rounds, 3);
+        assert_eq!(stats.successes, 2);
+        assert_eq!(stats.min_latency, Some(Duration::from_millis(10)));
+        assert_eq!(stats.avg_latency, Some(Duration::from_millis(20)));
+        assert_eq!(stats.max_latency, Some(Duration::from_millis(30)));
+    }
+
+    #[test]
+    fn stats_count_nxdomain_latency_as_answered() {
+        let outcomes = [success(10), nxdomain(30)];
+        let stats = ResolverStats::from_results(resolver([1, 1, 1, 1]), &refs(&outcomes));
+        assert_eq!(stats.rounds, 2);
         assert_eq!(stats.successes, 2);
         assert_eq!(stats.min_latency, Some(Duration::from_millis(10)));
         assert_eq!(stats.avg_latency, Some(Duration::from_millis(20)));
@@ -457,5 +480,21 @@ mod tests {
         assert!(report.reference_answers.is_empty());
         assert_eq!(report.ttl_min, None);
         assert_eq!(report.ttl_max, None);
+    }
+
+    #[test]
+    fn divergence_excludes_nxdomain_responses() {
+        let rounds = vec![round_with(
+            1,
+            vec![
+                (resolver([1, 1, 1, 1]), nxdomain(10)),
+                (resolver([8, 8, 8, 8]), nxdomain(20)),
+            ],
+        )];
+        let report = detect_divergence(&rounds);
+        assert!(!report.detected);
+        assert!(report.is_inconclusive());
+        assert_eq!(report.successful_queries, 0);
+        assert!(report.reference_answers.is_empty());
     }
 }

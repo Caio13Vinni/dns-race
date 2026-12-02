@@ -18,10 +18,12 @@ pub use report::{any_success, print_report, print_rounds_report};
 
 /// Maps the run outcome to the process exit code:
 ///
-/// - `0`: at least one query succeeded and all successful resolvers agree.
-/// - `1`: every query failed.
+/// - `0`: at least one resolver answered (with records or a valid NXDOMAIN
+///   negative response) and all successful resolvers agree.
+/// - `1`: every query failed (timeout, network, or protocol error).
 /// - `3`: queries succeeded, but at least one resolver returned a divergent
-///   answer set (useful for scripts and CI/CD).
+///   answer set (useful for scripts and CI/CD). Divergence means answers
+///   differ, not necessarily that any answer is wrong.
 ///
 /// Invalid arguments exit with code 2 via clap, before this function runs.
 pub fn exit_code(succeeded: bool, diverged: bool) -> ExitCode {

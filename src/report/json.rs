@@ -29,8 +29,9 @@ struct JsonReport {
 }
 
 /// One resolver's outcome in one round. Success entries carry `latency_ms`,
-/// `answers` and `min_ttl`; failure entries carry `error` instead. Absent
-/// fields are omitted from the output entirely.
+/// `answers` and `min_ttl`; `nxdomain` entries carry only `latency_ms`;
+/// failure entries carry `error` instead. Absent fields are omitted from the
+/// output entirely.
 #[derive(Debug, Serialize)]
 struct JsonResultEntry {
     round: u32,
@@ -69,11 +70,14 @@ struct JsonFastest {
 
 /// Answer-set comparison across all successful queries. `reference_answers`
 /// is the most frequent normalized set; `outliers` lists every result that
-/// differs from it. `ttl_min`/`ttl_max` are informational and omitted when
-/// no query succeeded.
+/// differs from it. `inconclusive` is true when fewer than two queries
+/// succeeded, so agreement can be neither confirmed nor denied; in that case
+/// `detected: false` means "no data", not "resolvers agree".
+/// `ttl_min`/`ttl_max` are informational and omitted when no query succeeded.
 #[derive(Debug, Serialize)]
 struct JsonDivergence {
     detected: bool,
+    inconclusive: bool,
     successful_queries: u32,
     divergent_rounds: u32,
     reference_answers: Vec<String>,
@@ -95,6 +99,7 @@ impl JsonDivergence {
     fn from_report(report: &DivergenceReport) -> Self {
         JsonDivergence {
             detected: report.detected,
+            inconclusive: report.is_inconclusive(),
             successful_queries: report.successful_queries,
             divergent_rounds: report.divergent_rounds,
             reference_answers: report
@@ -171,6 +176,11 @@ impl JsonResultEntry {
                 latency_ms: Some(to_ms(*latency)),
                 answers: Some(answers.iter().map(ToString::to_string).collect()),
                 min_ttl: Some(*min_ttl),
+                ..base
+            },
+            QueryOutcome::NxDomain { latency } => JsonResultEntry {
+                status: "nxdomain",
+                latency_ms: Some(to_ms(*latency)),
                 ..base
             },
             QueryOutcome::Failure(err) => JsonResultEntry {
@@ -325,6 +335,35 @@ mod tests {
     }
 
     #[test]
+    fn nxdomain_entry_carries_status_and_latency_only() {
+        let rounds = vec![round(
+            1,
+            vec![(
+                resolver([1, 1, 1, 1]),
+                QueryOutcome::NxDomain {
+                    latency: Duration::from_millis(42),
+                },
+            )],
+        )];
+        let report = render(&test_config(vec![resolver([1, 1, 1, 1])], 1), &rounds);
+        let entry = &report["results"][0];
+        assert_eq!(entry["status"], "nxdomain");
+        assert_eq!(entry["latency_ms"], 42.0);
+        for field in ["answers", "min_ttl", "error"] {
+            assert!(
+                entry.get(field).is_none(),
+                "nxdomain entry must not carry {field}"
+            );
+        }
+        // The resolver answered, so it counts in the summary and fastest.
+        assert_eq!(report["summary"][0]["successes"], 1);
+        assert_eq!(report["fastest"]["resolver"], "1.1.1.1:53");
+        // No answer sets to compare: divergence is inconclusive.
+        assert_eq!(report["divergence"]["inconclusive"], true);
+        assert_eq!(report["divergence"]["detected"], false);
+    }
+
+    #[test]
     fn summary_omits_latencies_when_resolver_never_succeeded() {
         let rounds = vec![
             round(
@@ -425,6 +464,7 @@ mod tests {
         let report = render(&test_config(vec![resolver([1, 1, 1, 1])], 1), &rounds);
         let divergence = &report["divergence"];
         assert_eq!(divergence["detected"], false);
+        assert_eq!(divergence["inconclusive"], true);
         assert_eq!(divergence["successful_queries"], 0);
         assert_eq!(
             divergence["reference_answers"],
@@ -540,6 +580,7 @@ mod tests {
   },
   "divergence": {
     "detected": false,
+    "inconclusive": false,
     "successful_queries": 2,
     "divergent_rounds": 0,
     "reference_answers": [
@@ -589,5 +630,7 @@ mod tests {
         assert_eq!(summary.len(), 2);
         assert!(summary.iter().all(|entry| entry["successes"] == 0));
         assert!(report["fastest"].is_null());
+        assert_eq!(report["divergence"]["inconclusive"], true);
+        assert_eq!(report["divergence"]["detected"], false);
     }
 }

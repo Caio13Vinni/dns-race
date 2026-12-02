@@ -76,14 +76,22 @@ pub async fn race_rounds(config: &Config) -> Vec<RoundResults> {
     rounds
 }
 
-/// Returns the successful result with the lowest latency, if any.
+/// Returns the answered result with the lowest latency, if any.
+///
+/// Both successful answers and NXDOMAIN responses count: both prove the
+/// resolver answered, and their latency is comparable.
 pub fn fastest(results: &[ResolverResult]) -> Option<&ResolverResult> {
     results
         .iter()
-        .filter(|result| matches!(result.outcome, QueryOutcome::Success { .. }))
+        .filter(|result| {
+            matches!(
+                result.outcome,
+                QueryOutcome::Success { .. } | QueryOutcome::NxDomain { .. }
+            )
+        })
         .min_by_key(|result| match &result.outcome {
-            QueryOutcome::Success { latency, .. } => *latency,
-            QueryOutcome::Failure(_) => unreachable!("filtered to successes"),
+            QueryOutcome::Success { latency, .. } | QueryOutcome::NxDomain { latency } => *latency,
+            QueryOutcome::Failure(_) => unreachable!("filtered to answered queries"),
         })
 }
 
