@@ -2,12 +2,12 @@
 
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)
-![Platform: Linux](https://img.shields.io/badge/platform-Linux%20(Windows%20and%20macOS%20planned)-lightgrey.svg)
+![Platform: Linux | Windows | macOS](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey.svg)
 ![Status: In development](https://img.shields.io/badge/status-in%20development-yellow.svg)
 
 **A fast, lightweight, and cross-platform DNS benchmarking CLI written in Rust.** Race multiple DNS resolvers concurrently, measure query latency, compare DNS responses, and detect answer divergence.
 
-> **Status:** Phase 1 (Linux) in progress. The first working slice is implemented: concurrent A/AAAA queries to multiple resolvers over UDP, per-query latency and timeout, and a terminal report with the fastest resolver. Sections marked *planned* are subject to change.
+> **Status:** Phases 1–3 complete. The full feature set is implemented — concurrent A/AAAA queries to multiple resolvers over UDP, per-query latency and timeout, divergence detection, terminal and JSON reports — and validated in CI on Linux, Windows, and macOS (Apple Silicon and Intel).
 
 ## Overview
 
@@ -48,7 +48,7 @@ cd dns-race
 cargo build --release
 ```
 
-The binary will be at `target/release/dns-race`. Developed and validated on Linux (Phase 1).
+The binary will be at `target/release/dns-race` (`dns-race.exe` on Windows). Built and tested in CI on Linux, Windows, and macOS (Apple Silicon and Intel).
 
 ## Usage
 
@@ -124,10 +124,10 @@ Conceptually, the tool is organized in six layers:
 
 Development is progressive and each phase requires maintainer approval before the next begins:
 
-- **Phase 1 — Linux** (in progress): core functionality, concurrent queries, latency measurement, divergence detection, tests, and a stable CLI. Linux only.
-- **Phase 2 — Windows**: adaptation and validation on Windows 10/11, without breaking Linux.
-- **Phase 3 — macOS**: adaptation and validation, including Apple Silicon (ARM64).
-- **Phase 4 — Cross-platform distribution**: CI/CD, multi-platform builds, and automated releases.
+- **Phase 1 — Linux** (complete): core functionality, concurrent queries, latency measurement, divergence detection, tests, and a stable CLI.
+- **Phase 2 — Windows** (complete): no platform-specific code was needed; the same codebase builds and passes the full test suite on Windows (`windows-latest` in CI).
+- **Phase 3 — macOS** (complete): builds and passes the full test suite on Apple Silicon (`macos-latest`, ARM64) and Intel (`macos-13`, x86_64).
+- **Phase 4 — Cross-platform distribution** (next): multi-platform release artifacts and automated releases.
 
 Future possibilities (not scheduled): CNAME/MX/TXT/NS/SOA records, DoH, DoT, latency percentiles (p50/p95/p99), an interactive dashboard, and continuous resolver monitoring.
 
