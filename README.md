@@ -126,7 +126,7 @@ Development is progressive and each phase requires maintainer approval before th
 
 - **Phase 1 — Linux** (complete): core functionality, concurrent queries, latency measurement, divergence detection, tests, and a stable CLI.
 - **Phase 2 — Windows** (complete): no platform-specific code was needed; the same codebase builds and passes the full test suite on Windows (`windows-latest` in CI).
-- **Phase 3 — macOS** (complete): builds and passes the full test suite on Apple Silicon (`macos-latest`, ARM64) and Intel (`macos-13`, x86_64).
+- **Phase 3 — macOS** (complete): builds and passes the full test suite on Apple Silicon (`macos-latest`, ARM64) and Intel (`macos-15-intel`, x86_64).
 - **Phase 4 — Cross-platform distribution** (next): multi-platform release artifacts and automated releases.
 
 Future possibilities (not scheduled): CNAME/MX/TXT/NS/SOA records, DoH, DoT, latency percentiles (p50/p95/p99), an interactive dashboard, and continuous resolver monitoring.
